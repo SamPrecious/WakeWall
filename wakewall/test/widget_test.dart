@@ -1489,6 +1489,10 @@ class _ScrollingSettingsBridge extends _EmptyBridge {
     required String themeMode,
     required bool wallpaperScrolling,
     required bool ultraHighResolutionMode,
+    required String rotationMode,
+    required int rotationIntervalSeconds,
+    required String wallpaperGesture,
+    required String wallpaperTapScreen,
   }) async {
     this.wallpaperScrolling = wallpaperScrolling;
     this.ultraHighResolutionMode = ultraHighResolutionMode;
@@ -1506,6 +1510,10 @@ class _ThemeSettingsBridge extends _EmptyBridge {
     required String themeMode,
     required bool wallpaperScrolling,
     required bool ultraHighResolutionMode,
+    required String rotationMode,
+    required int rotationIntervalSeconds,
+    required String wallpaperGesture,
+    required String wallpaperTapScreen,
   }) async {
     this.themeMode = themeMode;
   }

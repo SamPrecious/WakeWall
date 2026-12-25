@@ -12,7 +12,11 @@ import '../services/native_wallpaper_bridge.dart';
 // Owns the app-facing state and keeps it in sync with Android's wallpaper store.
 class WakeWallController extends ChangeNotifier {
   WakeWallController({NativeWallpaperBridge? bridge})
-    : _bridge = bridge ?? NativeWallpaperBridge();
+    : _bridge = bridge ?? NativeWallpaperBridge() {
+    _bridge.setAutomaticRotationListener(
+      () => unawaited(_refreshAutomaticSelection()),
+    );
+  }
 
   final NativeWallpaperBridge _bridge;
   final List<Wallpaper> _wallpapers = [];
@@ -28,6 +32,11 @@ class WakeWallController extends ChangeNotifier {
   int _selectedIndex = 0;
   bool _paused = false;
   RotationOrder _order = RotationOrder.shuffle;
+  RotationMode _rotationMode = RotationMode.screenOff;
+  int _rotationIntervalSeconds = 3600;
+  WallpaperGesture _wallpaperGesture = WallpaperGesture.doubleTap;
+  WallpaperTapScreen _wallpaperTapScreen = WallpaperTapScreen.home;
+  int _automaticRefreshSerial = 0;
   WallpaperFit _fit = WallpaperFit.cropToFill;
   WakeWallThemeMode _themeMode = WakeWallThemeMode.system;
   bool _wallpaperScrolling = false;
@@ -55,6 +64,10 @@ class WakeWallController extends ChangeNotifier {
       hasWallpapers || (_knownWallpaperCount ?? 0) > 0;
   bool get paused => _paused;
   RotationOrder get order => _order;
+  RotationMode get rotationMode => _rotationMode;
+  int get rotationIntervalSeconds => _rotationIntervalSeconds;
+  WallpaperGesture get wallpaperGesture => _wallpaperGesture;
+  WallpaperTapScreen get wallpaperTapScreen => _wallpaperTapScreen;
   WallpaperFit get fit => _fit;
   WakeWallThemeMode get themeMode => _themeMode;
   bool get wallpaperScrolling => _wallpaperScrolling;
@@ -134,6 +147,24 @@ class WakeWallController extends ChangeNotifier {
           selected >= 0 &&
           selected < _wallpapers.length) {
         _setSelectedIndex(selected);
+      }
+    });
+  }
+
+  // Timer and gesture events update only selection, not the full collection or settings UI.
+  Future<void> _refreshAutomaticSelection() async {
+    final selectionSerial = _selectionSerial;
+    final refreshSerial = ++_automaticRefreshSerial;
+    await _runNative(() async {
+      final state = await _bridge.state();
+      if (_disposed ||
+          selectionSerial != _selectionSerial ||
+          refreshSerial != _automaticRefreshSerial) {
+        return;
+      }
+      final index = (state['index'] as num?)?.toInt();
+      if (index != null && index >= 0 && index < _wallpapers.length) {
+        _setSelectedIndex(index);
       }
     });
   }
@@ -480,6 +511,30 @@ class WakeWallController extends ChangeNotifier {
     await _syncSettings();
   }
 
+  Future<void> setRotationMode(RotationMode value) async {
+    _rotationMode = value;
+    notifyListeners();
+    await _syncSettings();
+  }
+
+  Future<void> setRotationInterval(int seconds) async {
+    _rotationIntervalSeconds = seconds.clamp(5, 86400);
+    notifyListeners();
+    await _syncSettings();
+  }
+
+  Future<void> setWallpaperGesture(WallpaperGesture value) async {
+    _wallpaperGesture = value;
+    notifyListeners();
+    await _syncSettings();
+  }
+
+  Future<void> setWallpaperTapScreen(WallpaperTapScreen value) async {
+    _wallpaperTapScreen = value;
+    notifyListeners();
+    await _syncSettings();
+  }
+
   Future<void> setFit(WallpaperFit value) async {
     _fit = value;
     notifyListeners();
@@ -525,6 +580,10 @@ class WakeWallController extends ChangeNotifier {
         themeMode: _themeMode.name,
         wallpaperScrolling: _wallpaperScrolling,
         ultraHighResolutionMode: _ultraHighResolutionMode,
+        rotationMode: _rotationMode.name,
+        rotationIntervalSeconds: _rotationIntervalSeconds,
+        wallpaperGesture: _wallpaperGesture.name,
+        wallpaperTapScreen: _wallpaperTapScreen.name,
       ),
     );
   }
@@ -563,6 +622,32 @@ class WakeWallController extends ChangeNotifier {
       _knownWallpaperCount = math.max(0, savedWallpaperCount);
     }
     _paused = configuration['paused'] as bool? ?? _paused;
+    final savedRotationMode = configuration['rotationMode'] as String?;
+    if (savedRotationMode != null) {
+      _rotationMode = RotationMode.values.firstWhere(
+        (mode) => mode.name == savedRotationMode,
+        orElse: () => RotationMode.screenOff,
+      );
+    }
+    final savedGesture = configuration['wallpaperGesture'] as String?;
+    if (savedGesture != null) {
+      _wallpaperGesture = WallpaperGesture.values.firstWhere(
+        (gesture) => gesture.name == savedGesture,
+        orElse: () => WallpaperGesture.doubleTap,
+      );
+    }
+    final savedTapScreen = configuration['wallpaperTapScreen'] as String?;
+    if (savedTapScreen != null) {
+      _wallpaperTapScreen = WallpaperTapScreen.values.firstWhere(
+        (screen) => screen.name == savedTapScreen,
+        orElse: () => WallpaperTapScreen.home,
+      );
+    }
+    final savedInterval = (configuration['rotationIntervalSeconds'] as num?)
+        ?.toInt();
+    if (savedInterval != null) {
+      _rotationIntervalSeconds = savedInterval.clamp(5, 86400);
+    }
     if (configuration.containsKey('shuffle')) {
       _order = configuration['shuffle'] == true
           ? RotationOrder.shuffle
@@ -767,6 +852,7 @@ class WakeWallController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _bridge.setAutomaticRotationListener(null);
     _selectedIndexNotifier.dispose();
     super.dispose();
   }

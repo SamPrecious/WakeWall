@@ -63,6 +63,21 @@ class WakeWallStore(context: Context) {
         get() = prefs.getBoolean("shuffle", true)
         set(value) = prefs.edit().putBoolean("shuffle", value).apply()
 
+    val rotationMode: String
+        get() = normalizedRotationMode(prefs.getString("rotation_mode", null))
+
+    val rotationIntervalSeconds: Int
+        get() = prefs.getInt("rotation_interval_seconds", 3600).coerceIn(5, 86400)
+
+    val wallpaperGesture: String
+        get() = normalizedWallpaperGesture(prefs.getString("wallpaper_gesture", null))
+
+    val wallpaperTapScreen: String
+        get() = normalizedWallpaperTapScreen(prefs.getString("wallpaper_tap_screen", null))
+
+    val rotationRevision: Int
+        get() = prefs.getInt("change_count", 0)
+
     var fit: String
         get() = prefs.getString("fit", "cropToFill") ?: "cropToFill"
         set(value) = prefs.edit().putString("fit", value).apply()
@@ -230,15 +245,28 @@ class WakeWallStore(context: Context) {
         themeMode: String,
         wallpaperScrolling: Boolean,
         ultraHighResolutionMode: Boolean,
-    ) {
-        prefs.edit()
+        rotationMode: String = this.rotationMode,
+        rotationIntervalSeconds: Int = this.rotationIntervalSeconds,
+        wallpaperGesture: String = this.wallpaperGesture,
+        wallpaperTapScreen: String = this.wallpaperTapScreen,
+    ) = synchronized(ROTATION_LOCK) {
+        val mode = normalizedRotationMode(rotationMode)
+        val interval = rotationIntervalSeconds.coerceIn(5, 86400)
+        val resetTimer = paused != this.paused || mode != this.rotationMode ||
+            interval != this.rotationIntervalSeconds
+        val editor = prefs.edit()
             .putBoolean("paused", paused)
             .putBoolean("shuffle", shuffle)
             .putString("fit", fit)
             .putString("theme_mode", normalizedThemeMode(themeMode))
             .putBoolean("wallpaper_scrolling", wallpaperScrolling)
             .putBoolean("ultra_high_resolution_mode", ultraHighResolutionMode)
-            .apply()
+            .putString("rotation_mode", mode)
+            .putInt("rotation_interval_seconds", interval)
+            .putString("wallpaper_gesture", normalizedWallpaperGesture(wallpaperGesture))
+            .putString("wallpaper_tap_screen", normalizedWallpaperTapScreen(wallpaperTapScreen))
+        if (resetTimer) editor.remove("next_rotation_at")
+        editor.apply()
     }
 
     fun updatePhotoSource(source: String) {
@@ -431,11 +459,11 @@ class WakeWallStore(context: Context) {
         prefs.edit().putInt("index", activeWallpapers.indexOf(selected).coerceAtLeast(0)).apply()
     }
 
-    fun advance(trigger: String): Int {
+    fun advance(trigger: String): Int = synchronized(ROTATION_LOCK) {
         val current = index
         val next = nextIndex(current, allowWhenPaused = trigger == "manual")
         commitIndex(next, trigger)
-        return next
+        next
     }
 
     // Chooses the next wallpaper using the selected order and pause setting.
@@ -451,9 +479,13 @@ class WakeWallStore(context: Context) {
         }
     }
 
-    fun commitIndex(next: Int, trigger: String) {
+    fun commitIndex(next: Int, trigger: String) = synchronized(ROTATION_LOCK) {
+        if (rotationMode == "timer" && trigger.startsWith("manual")) {
+            prefs.edit().putLong("next_rotation_at",
+                System.currentTimeMillis() + rotationIntervalSeconds * 1000L).apply()
+        }
         val current = index
-        if (next == current || next !in activeWallpapers.indices) return
+        if (next == current || next !in activeWallpapers.indices) return@synchronized
         prefs.edit()
             .putInt("index", next)
             .putString("last_trigger", trigger)
@@ -465,7 +497,7 @@ class WakeWallStore(context: Context) {
     // Advances once even when Android has created several wallpaper engines.
     fun advanceForScreenOff(expectedCurrent: Int): Int = synchronized(ROTATION_LOCK) {
         val current = index
-        if (current != expectedCurrent) return@synchronized current
+        if (rotationMode != "screenOff" || current != expectedCurrent) return@synchronized current
         val next = nextIndex(current)
         if (next == current || next !in activeWallpapers.indices) return@synchronized current
         prefs.edit()
@@ -476,6 +508,45 @@ class WakeWallStore(context: Context) {
             .apply()
         next
     }
+
+    // A persisted deadline survives engine recreation; clock rollback starts a fresh interval.
+    fun millisUntilTimedRotation(now: Long = System.currentTimeMillis()): Long? = synchronized(ROTATION_LOCK) {
+        if (rotationMode != "timer" || paused || wallpaperCount < 2) return@synchronized null
+        val interval = rotationIntervalSeconds * 1000L
+        var deadline = prefs.getLong("next_rotation_at", 0L)
+        if (deadline <= 0L || deadline - now > interval) {
+            deadline = now + interval
+            prefs.edit().putLong("next_rotation_at", deadline).apply()
+        }
+        (deadline - now).coerceAtLeast(0L)
+    }
+
+    // All engines claim the same deadline; missed intervals produce one change, never a burst.
+    fun advanceIfTimerDue(now: Long = System.currentTimeMillis()): Boolean = synchronized(ROTATION_LOCK) {
+        if (millisUntilTimedRotation(now) != 0L) return@synchronized false
+        commitIndex(nextIndex(index), "timer")
+        prefs.edit().putLong("next_rotation_at", now + rotationIntervalSeconds * 1000L).apply()
+        true
+    }
+
+    // A gesture begun before another engine or manual selection advanced must not advance again.
+    fun advanceForGesture(expectedRevision: Int, gesture: String, screen: String = "home"): Boolean = synchronized(ROTATION_LOCK) {
+        if (rotationMode != "gesture" || paused || wallpaperCount < 2 ||
+            wallpaperGesture != gesture || rotationRevision != expectedRevision) return@synchronized false
+        if (screen != "home" && screen != "lock") return@synchronized false
+        if (wallpaperTapScreen != "both" && wallpaperTapScreen != screen) return@synchronized false
+        commitIndex(nextIndex(index), "gesture")
+        true
+    }
+
+    private fun normalizedRotationMode(value: String?): String =
+        value?.takeIf { it == "timer" || it == "gesture" } ?: "screenOff"
+
+    private fun normalizedWallpaperGesture(value: String?): String =
+        if (value == "twoFingerTap") "twoFingerTap" else "doubleTap"
+
+    private fun normalizedWallpaperTapScreen(value: String?): String =
+        value?.takeIf { it == "lock" || it == "both" } ?: "home"
 
     fun setCrop(
         index: Int,
@@ -605,6 +676,10 @@ class WakeWallStore(context: Context) {
             "wallpaperCount" to wallpaperCount,
             "paused" to paused,
             "shuffle" to shuffle,
+            "rotationMode" to rotationMode,
+            "rotationIntervalSeconds" to rotationIntervalSeconds,
+            "wallpaperGesture" to wallpaperGesture,
+            "wallpaperTapScreen" to wallpaperTapScreen,
             "fit" to fit,
             "wallpaperScrolling" to wallpaperScrolling,
             "ultraHighResolutionMode" to ultraHighResolutionMode,
@@ -707,6 +782,10 @@ class WakeWallStore(context: Context) {
                 .put("index", index)
                 .put("paused", paused)
                 .put("shuffle", shuffle)
+                .put("rotationMode", rotationMode)
+                .put("rotationIntervalSeconds", rotationIntervalSeconds)
+                .put("wallpaperGesture", wallpaperGesture)
+                .put("wallpaperTapScreen", wallpaperTapScreen)
                 .put("fit", fit)
                 .put("wallpaperScrolling", wallpaperScrolling)
                 .put("ultraHighResolutionMode", ultraHighResolutionMode)
@@ -823,6 +902,11 @@ class WakeWallStore(context: Context) {
                 .putInt("index", manifest.optInt("index", 0).coerceAtLeast(0))
                 .putBoolean("paused", manifest.optBoolean("paused", false))
                 .putBoolean("shuffle", manifest.optBoolean("shuffle", true))
+                .putString("rotation_mode", normalizedRotationMode(manifest.optString("rotationMode")))
+                .putInt("rotation_interval_seconds", manifest.optInt("rotationIntervalSeconds", 3600).coerceIn(5, 86400))
+                .putString("wallpaper_gesture", normalizedWallpaperGesture(manifest.optString("wallpaperGesture")))
+                .putString("wallpaper_tap_screen", normalizedWallpaperTapScreen(manifest.optString("wallpaperTapScreen")))
+                .remove("next_rotation_at")
                 .putString("fit", manifest.optString("fit", "cropToFill"))
                 .putBoolean("wallpaper_scrolling", manifest.optBoolean("wallpaperScrolling", false))
                 .putBoolean(

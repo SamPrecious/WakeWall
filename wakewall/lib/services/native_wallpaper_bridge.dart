@@ -5,6 +5,12 @@ class NativeWallpaperBridge {
   static const _channel = MethodChannel('com.sprecious.wakewall/control');
   ValueChanged<ImportProgress>? _onImageImportProgress;
   VoidCallback? _onFileOperationStarted;
+  VoidCallback? _onAutomaticRotation;
+
+  void setAutomaticRotationListener(VoidCallback? listener) {
+    _onAutomaticRotation = listener;
+    if (listener != null) _installCallbackHandler();
+  }
 
   void setImageImportProgressListener(ValueChanged<ImportProgress>? listener) {
     _onImageImportProgress = listener;
@@ -31,6 +37,8 @@ class NativeWallpaperBridge {
           );
         case 'fileOperationStarted':
           _onFileOperationStarted?.call();
+        case 'automaticRotation':
+          _onAutomaticRotation?.call();
       }
     });
   }
@@ -132,6 +140,10 @@ class NativeWallpaperBridge {
     required String themeMode,
     required bool wallpaperScrolling,
     required bool ultraHighResolutionMode,
+    required String rotationMode,
+    required int rotationIntervalSeconds,
+    required String wallpaperGesture,
+    required String wallpaperTapScreen,
   }) async {
     await _channel.invokeMethod<void>('updateSettings', {
       'paused': paused,
@@ -140,6 +152,10 @@ class NativeWallpaperBridge {
       'themeMode': themeMode,
       'wallpaperScrolling': wallpaperScrolling,
       'ultraHighResolutionMode': ultraHighResolutionMode,
+      'rotationMode': rotationMode,
+      'rotationIntervalSeconds': rotationIntervalSeconds,
+      'wallpaperGesture': wallpaperGesture,
+      'wallpaperTapScreen': wallpaperTapScreen,
     });
   }
 

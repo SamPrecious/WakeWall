@@ -11,13 +11,18 @@
 WakeWall is a polished Android live wallpaper app that rotates through a
 user-selected collection of images.
 
-Its defining behavior is:
+Its default behavior is:
 
 1. The user selects wallpapers.
 2. WakeWall becomes the active Android live wallpaper.
 3. WakeWall prepares the next wallpaper while the phone is awake.
 4. When the screen turns off, WakeWall immediately draws the prepared wallpaper.
 5. The next time the screen wakes, the new wallpaper should already be visible.
+
+Users can alternatively select timed rotation, with a custom interval from five
+seconds to 24 hours, or tap rotation using a double tap or two-finger tap on
+the home screen, lock screen, or both where supported. Screen-wake rotation remains the default for existing and new
+installations.
 
 The product exists because Android and Samsung offer limited support for
 rotating home-screen wallpapers. WakeWall should feel like a simple
@@ -96,7 +101,7 @@ beyond this structure.
 
 ### Screen-Off Switching
 
-WakeWall rotates on screen off, not screen on.
+In the default `On Wake` mode, WakeWall rotates on screen off, not screen on.
 
 The native engine prepares the following wallpaper in advance on a background
 executor. At screen off it:
@@ -108,6 +113,56 @@ executor. At screen off it:
 
 Screen on primarily restores the retained current frame. It must not advance the
 wallpaper again.
+
+### Timed Switching
+
+- Settings offers `On Wake`, `Periodic`, and `On Tap`, independently of Shuffle/In Order.
+- Timed mode exposes a compact `Every` row and an interval dialog with whole-number
+  seconds, minutes, or hours, plus quick presets. Supported range: 5 seconds to
+  24 hours; the initial timed interval is one hour.
+- A native wallpaper-engine callback reuses the current/next rendered frames.
+  It runs only while the phone is interactive and a real engine has a surface;
+  preview engines never advance the timer.
+- There are no wake-up alarms, wake locks, foreground services, or new permissions.
+  While asleep or without a surface, the deadline remains saved. Resuming catches
+  up by one wallpaper if overdue, never by replaying all missed intervals.
+- Engines claim a shared persisted deadline under the rotation lock, so multiple
+  engines cannot advance the same deadline twice. Screen-off events do not cause
+  extra rotation in timed mode.
+- Manual selection/Next, changing timing settings, and resuming after Pause start
+  a fresh interval. Unrelated settings such as Theme do not restart the timer.
+- Timer changes refresh the open Flutter preview through a lightweight native
+  callback rather than reloading the entire collection. No timer runs in Dart.
+- Mode and interval are included in backups; restoring starts a fresh deadline.
+- This is a wallpaper timer, not an exact-alarm guarantee: Android may delay work
+  under power restrictions. Very short intervals can increase battery usage.
+
+### Tap Switching
+
+- `On Tap` reveals `Tap Gesture`: `Double Tap` (default) or `Two-Finger Tap`,
+  followed by a `Respond On` bar: `Home` (default), `Lock`, or `Both`.
+  The timer interval, tap gesture, and screen choice are remembered independently
+  when switching modes and are included in backups. The stored rotation-mode key
+  remains `gesture`.
+- The native live wallpaper listens for touches only in gesture mode while not
+  paused. It recognizes short stationary taps on release, rejecting swipes,
+  pinches, long presses, extra fingers, and cancelled sequences.
+- Taps apply only to visible, interactive, non-preview engines. Keyguard identifies
+  lock-screen touches, including when Home and Lock share an engine. Lock-only
+  engines cannot rotate from Home, and a sequence cannot span Home and Lock.
+  Before the first unlock after a reboot, only the saved boot frame is available.
+- The screen choice controls where taps trigger the shared wallpaper rotation;
+  it does not create independent Home and Lock collections. WakeWall must be set
+  as the lock wallpaper for lock-screen taps to reach it.
+- Touch delivery depends on the launcher and lock screen. Settings explains that
+  lock screens may block wallpaper taps and reserved gestures, such as Samsung's
+  double-tap-to-sleep, can take priority. No accessibility service,
+  overlays, sensors, extra permissions, or polling are used.
+- Gesture rotation shares Shuffle/In Order, album filtering, and prepared frames
+  with the existing modes. The shared rotation revision rejects a duplicate engine
+  or a gesture made stale by manual selection, without imposing a cooldown.
+- Gestures do not also rotate on screen-off or run a timer. Timer and gesture
+  changes use one lightweight native callback to keep Flutter selection in sync.
 
 ### Multiple Wallpaper Engines
 
@@ -129,6 +184,10 @@ Important invariants:
   render per rapid tap; resume once with the latest requested wallpaper.
 - Picker-preview engines display the current wallpaper but do not advance the
   shared rotation or retain a prepared next frame.
+- Touch delivery is updated only when its enabled state changes, with the new
+  state recorded before calling Android. Changing it can synchronously re-enter
+  visibility callbacks during surface creation; repeating it there can prevent
+  the wallpaper from starting even in `On Wake` mode.
 
 ### Rotation Modes
 
@@ -297,6 +356,8 @@ and missing current frames are prepared off Android's wallpaper callback thread.
 ## Current Settings
 
 - Order: `Shuffle` or `In Order`
+- Change Wallpaper: `On Wake` (default), `Periodic` with custom interval, or
+  `On Tap` with tap gesture and Home / Lock / Both selectors
 - Pause WakeWall
 - Theme: `System`, `Light`, `Dark`, or experimental `Midnight`
 - Wallpaper Scrolling
@@ -507,6 +568,15 @@ Test these behaviors on a physical Android phone after relevant changes:
 - Manually select a wallpaper, then screen off/on; ensure it advances once and
   does not revert.
 - Test both Shuffle and In Order.
+- Test timed rotation at five seconds and a longer interval, pause/resume, manual
+  selection, and switching back to screen-wake mode.
+- Test double taps and two-finger taps on empty Home and Lock space with each
+  `Respond On` choice, including shared and separate engines and launcher
+  double-tap-to-sleep conflicts. Swipes, pinches, excluded screens, picker previews,
+  Pause, and switching to another rotation mode must not trigger them. A tap
+  sequence begun on Lock must not finish on Home after unlocking, or vice versa.
+- Leave the screen off across several timer intervals and confirm one catch-up
+  change on return, including engine recreation and multiple live surfaces.
 - Test one wallpaper and multiple wallpapers.
 - Test active album filters and wallpapers shared between albums.
 - Test Fill, Fit, and Blur on home and lock screens.

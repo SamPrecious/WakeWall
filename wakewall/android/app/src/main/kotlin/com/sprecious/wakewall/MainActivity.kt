@@ -2,11 +2,15 @@ package com.sprecious.wakewall
 
 import android.app.WallpaperManager
 import android.content.ComponentName
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Process
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -20,6 +24,22 @@ class MainActivity : FlutterFragmentActivity() {
     private var pendingImageResult: MethodChannel.Result? = null
     private var pendingBackupResult: MethodChannel.Result? = null
     private var pendingRestoreResult: MethodChannel.Result? = null
+    private val rotationReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (::controlChannel.isInitialized) controlChannel.invokeMethod("automaticRotation", null)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(this, rotationReceiver,
+            IntentFilter(WakeWallService.ACTION_AUTOMATIC_ROTATION), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onStop() {
+        unregisterReceiver(rotationReceiver)
+        super.onStop()
+    }
     private val imagePicker = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(),
     ) { uris ->
@@ -159,6 +179,11 @@ class MainActivity : FlutterFragmentActivity() {
                         val ultraHighResolutionMode =
                             call.argument<Boolean>("ultraHighResolutionMode") ?: false
                         val store = WakeWallStore(this)
+                        val rotationMode = call.argument<String>("rotationMode") ?: store.rotationMode
+                        val rotationIntervalSeconds =
+                            call.argument<Int>("rotationIntervalSeconds") ?: store.rotationIntervalSeconds
+                        val wallpaperGesture = call.argument<String>("wallpaperGesture") ?: store.wallpaperGesture
+                        val wallpaperTapScreen = call.argument<String>("wallpaperTapScreen") ?: store.wallpaperTapScreen
                         val needsScrollingPreparation =
                             wallpaperScrolling && !store.wallpaperScrolling
                         if (!needsScrollingPreparation) {
@@ -169,6 +194,10 @@ class MainActivity : FlutterFragmentActivity() {
                                 themeMode,
                                 wallpaperScrolling,
                                 ultraHighResolutionMode,
+                                rotationMode,
+                                rotationIntervalSeconds,
+                                wallpaperGesture,
+                                wallpaperTapScreen,
                             )
                             notifyWallpaperService()
                             result.success(null)
@@ -183,6 +212,10 @@ class MainActivity : FlutterFragmentActivity() {
                                     themeMode,
                                     wallpaperScrolling,
                                     ultraHighResolutionMode,
+                                    rotationMode,
+                                    rotationIntervalSeconds,
+                                    wallpaperGesture,
+                                    wallpaperTapScreen,
                                 )
                                 notifyWallpaperService()
                                 null

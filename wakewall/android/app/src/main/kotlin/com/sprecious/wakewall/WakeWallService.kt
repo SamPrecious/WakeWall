@@ -1,5 +1,7 @@
 package com.sprecious.wakewall
 
+import android.app.KeyguardManager
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -23,7 +25,9 @@ import android.os.PowerManager
 import android.os.Process
 import android.service.wallpaper.WallpaperService
 import android.view.Display
+import android.view.MotionEvent
 import android.view.SurfaceHolder
+import android.view.ViewConfiguration
 import android.hardware.display.DisplayManager
 import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
@@ -39,6 +43,8 @@ class WakeWallService : WallpaperService() {
         private val bootFrameStore = WakeWallBootFrameStore(this@WakeWallService)
         private val store by lazy { WakeWallStore(this@WakeWallService) }
         private val powerManager = getSystemService(PowerManager::class.java)
+        private val keyguardManager = getSystemService(KeyguardManager::class.java)
+        private val gestureDetector = WallpaperGestureDetector(ViewConfiguration.get(this@WakeWallService))
         private val displayManager = getSystemService(DisplayManager::class.java)
         private val preparationExecutor = Executors.newSingleThreadExecutor { task ->
             Thread({
@@ -63,6 +69,10 @@ class WakeWallService : WallpaperService() {
         private var rebuildScheduled = false
         private var wallpaperXOffset = .5f
         private var scrollingEnabled = false
+        private var touchEventsEnabled = false
+        private var gestureScreen: String? = null
+
+        private val rotationTimer = Runnable { updateRotationTimer() }
 
         private val rebuildRunner = Runnable {
             rebuildScheduled = false
@@ -78,6 +88,7 @@ class WakeWallService : WallpaperService() {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> handleScreenOff()
                     Intent.ACTION_SCREEN_ON -> {
+                        updateRotationTimer()
                         restoreCurrentFrame()
                         screenOffHandled = false
                         if (visible) scheduleRebuild()
@@ -87,18 +98,26 @@ class WakeWallService : WallpaperService() {
                         val activeStore = unlockedStore() ?: return
                         currentIndex = activeStore.index
                         updateScrollingMode(activeStore)
+                        updateGestureMode(activeStore)
                         invalidateFrames()
                         scheduleRebuild()
+                        updateRotationTimer()
                     }
                     ACTION_CONFIGURATION_UPDATED -> {
                         val activeStore = unlockedStore() ?: return
                         activeStore.refreshActiveWallpapers()
                         currentIndex = activeStore.index
                         updateScrollingMode(activeStore)
+                        updateGestureMode(activeStore)
                         invalidateFrames()
                         scheduleRebuild()
+                        updateRotationTimer()
                     }
-                    ACTION_CURRENT_CHANGED -> handleCurrentSelection()
+                    ACTION_CURRENT_CHANGED, ACTION_AUTOMATIC_ROTATION -> {
+                        handleCurrentSelection()
+                        updateRotationTimer()
+                    }
+                    Intent.ACTION_TIME_CHANGED -> updateRotationTimer()
                     ACTION_CROP_UPDATED -> {
                         invalidateFrames()
                         scheduleRebuild()
@@ -112,6 +131,7 @@ class WakeWallService : WallpaperService() {
             unlockedStore()?.let { activeStore ->
                 currentIndex = activeStore.index
                 scrollingEnabled = activeStore.wallpaperScrolling
+                updateGestureMode(activeStore)
             }
             setOffsetNotificationsEnabled(scrollingEnabled)
             val filter = IntentFilter().apply {
@@ -120,6 +140,8 @@ class WakeWallService : WallpaperService() {
                 addAction(Intent.ACTION_USER_UNLOCKED)
                 addAction(ACTION_CONFIGURATION_UPDATED)
                 addAction(ACTION_CURRENT_CHANGED)
+                addAction(ACTION_AUTOMATIC_ROTATION)
+                addAction(Intent.ACTION_TIME_CHANGED)
                 addAction(ACTION_CROP_UPDATED)
             }
             ContextCompat.registerReceiver(
@@ -132,9 +154,11 @@ class WakeWallService : WallpaperService() {
 
         override fun onDestroy() {
             destroyed = true
+            gestureDetector.reset()
             preparationGeneration += 1
             preparationExecutor.shutdownNow()
             handler.removeCallbacks(rebuildRunner)
+            handler.removeCallbacks(rotationTimer)
             rebuildScheduled = false
             invalidateFrames()
             runCatching { unregisterReceiver(screenReceiver) }
@@ -143,6 +167,9 @@ class WakeWallService : WallpaperService() {
 
         override fun onVisibilityChanged(isVisible: Boolean) {
             visible = isVisible
+            gestureDetector.reset()
+            unlockedStore()?.let(::updateGestureMode)
+            updateRotationTimer()
             if (unlockedStore() == null) {
                 // Android may reveal the lock screen before credential storage opens.
                 postBootFrame(allowHidden = true)
@@ -182,8 +209,46 @@ class WakeWallService : WallpaperService() {
             setOffsetNotificationsEnabled(enabled)
         }
 
+        private fun updateGestureMode(activeStore: WakeWallStore) {
+            gestureDetector.reset()
+            val enabled = !isPreview && !activeStore.paused && activeStore.rotationMode == "gesture"
+            if (touchEventsEnabled == enabled) return
+            // Android can re-enter visibility during this relayout, even for an unchanged value.
+            touchEventsEnabled = enabled
+            setTouchEventsEnabled(enabled)
+        }
+
+        override fun onTouchEvent(event: MotionEvent) {
+            if (destroyed || isPreview || !visible || !surfaceAvailable || !powerManager.isInteractive) {
+                gestureDetector.reset()
+                return
+            }
+            val activeStore = unlockedStore() ?: return
+            // A shared Home engine can also be behind keyguard, including on older Android versions.
+            val screen = if (keyguardManager.isKeyguardLocked) "lock" else "home"
+            val lockOnlyOnHome = screen == "home" && Build.VERSION.SDK_INT >= 34 &&
+                wallpaperFlags and WallpaperManager.FLAG_SYSTEM == 0
+            if (activeStore.rotationMode != "gesture" || activeStore.paused || lockOnlyOnHome ||
+                (activeStore.wallpaperTapScreen != "both" && activeStore.wallpaperTapScreen != screen)) {
+                gestureDetector.reset()
+                return
+            }
+            // A tap sequence must finish on the same screen where it began.
+            if (gestureScreen != screen) {
+                gestureDetector.reset()
+                gestureScreen = screen
+            }
+            val gesture = activeStore.wallpaperGesture
+            val revision = gestureDetector.onTouchEvent(event, gesture, activeStore.rotationRevision) ?: return
+            if (activeStore.advanceForGesture(revision, gesture, screen)) {
+                handleCurrentSelection()
+                sendBroadcast(Intent(ACTION_AUTOMATIC_ROTATION).setPackage(packageName))
+            }
+        }
+
         // Manual selection reuses a ready frame and defers any missing decode off the UI thread.
         private fun handleCurrentSelection() {
+            gestureDetector.reset()
             val activeStore = unlockedStore() ?: return
             activeStore.refreshActiveWallpapers()
             val selectedIndex = activeStore.index
@@ -253,6 +318,21 @@ class WakeWallService : WallpaperService() {
                 return
             }
             scheduleRebuild()
+            updateRotationTimer()
+        }
+
+        // Never wake a sleeping phone: reconcile one overdue change when an engine resumes.
+        private fun updateRotationTimer() {
+            handler.removeCallbacks(rotationTimer)
+            if (destroyed || isPreview || !surfaceAvailable || !powerManager.isInteractive) return
+            val activeStore = unlockedStore() ?: return
+            if (activeStore.advanceIfTimerDue()) {
+                handleCurrentSelection()
+                sendBroadcast(Intent(ACTION_AUTOMATIC_ROTATION).setPackage(packageName))
+            }
+            activeStore.millisUntilTimedRotation()?.let { delay ->
+                handler.postDelayed(rotationTimer, delay)
+            }
         }
 
         // Keeps the earliest rebuild queued so the next wallpaper is ready before screen-off.
@@ -264,8 +344,10 @@ class WakeWallService : WallpaperService() {
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             visible = false
+            gestureDetector.reset()
             surfaceAvailable = false
             handler.removeCallbacks(rebuildRunner)
+            handler.removeCallbacks(rotationTimer)
             rebuildScheduled = false
             invalidateFrames()
             super.onSurfaceDestroyed(holder)
@@ -273,6 +355,8 @@ class WakeWallService : WallpaperService() {
 
         // Switches to the prepared wallpaper as the screen begins turning off.
         private fun handleScreenOff() {
+            gestureDetector.reset()
+            handler.removeCallbacks(rotationTimer)
             // Preview and detached engines must not advance the shared wallpaper index.
             if (isPreview || !surfaceAvailable || screenOffHandled) return
             screenOffHandled = true
@@ -284,6 +368,8 @@ class WakeWallService : WallpaperService() {
                 postBootFrame(allowHidden = true)
                 return
             }
+
+            if (activeStore.rotationMode != "screenOff") return
 
             val nextIndex = activeStore.advanceForScreenOff(currentIndex)
             val prepared = preparedBitmap?.takeIf {
@@ -929,6 +1015,7 @@ class WakeWallService : WallpaperService() {
     companion object {
         const val ACTION_CONFIGURATION_UPDATED = "com.sprecious.wakewall.CONFIGURATION_UPDATED"
         const val ACTION_CURRENT_CHANGED = "com.sprecious.wakewall.CURRENT_CHANGED"
+        const val ACTION_AUTOMATIC_ROTATION = "com.sprecious.wakewall.AUTOMATIC_ROTATION"
         const val ACTION_CROP_UPDATED = "com.sprecious.wakewall.CROP_UPDATED"
     }
 }

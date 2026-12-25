@@ -9,19 +9,62 @@ import 'package:wakewall/models/wallpaper.dart';
 import 'package:wakewall/services/native_wallpaper_bridge.dart';
 
 void main() {
-  test('late resume response cannot undo a newer thumbnail selection', () async {
-    final bridge = _DeferredBridge();
-    final controller = WakeWallController(bridge: bridge);
-    addTearDown(controller.dispose);
-    await controller.initialize();
-    bridge.pendingState = Completer();
-    final refresh = controller.refreshState();
-    await controller.select(2);
-    bridge.pendingState!.complete({'index': 0, 'wakeWallActive': true});
-    await refresh;
-    expect(controller.selectedIndex, 2);
-    expect(controller.wakeWallActive, isTrue);
-  });
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'automatic rotation refreshes selection without replacing previews',
+    () async {
+      final bridge = _FakeNativeWallpaperBridge(currentIndex: 0);
+      final controller = WakeWallController(bridge: bridge);
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      bridge.currentIndex = 2;
+      bridge.automaticRotation!();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.selectedIndex, 2);
+      expect(controller.wallpapers.length, 4);
+      expect(controller.selectedPreview, same(bridge.previewBytes));
+    },
+  );
+
+  test(
+    'late automatic response cannot undo a manual selection or outlive disposal',
+    () async {
+      final bridge = _DeferredBridge();
+      final controller = WakeWallController(bridge: bridge);
+      await controller.initialize();
+      bridge.pendingState = Completer();
+      bridge.automaticRotation!();
+      await controller.select(2);
+      bridge.pendingState!.complete({'index': 1});
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.selectedIndex, 2);
+      bridge.pendingState = Completer();
+      bridge.automaticRotation!();
+      controller.dispose();
+      expect(bridge.automaticRotation, isNull);
+      bridge.pendingState!.complete({'index': 0});
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.lastNativeError, isNull);
+    },
+  );
+
+  test(
+    'late resume response cannot undo a newer thumbnail selection',
+    () async {
+      final bridge = _DeferredBridge();
+      final controller = WakeWallController(bridge: bridge);
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      bridge.pendingState = Completer();
+      final refresh = controller.refreshState();
+      await controller.select(2);
+      bridge.pendingState!.complete({'index': 0, 'wakeWallActive': true});
+      await refresh;
+      expect(controller.selectedIndex, 2);
+      expect(controller.wakeWallActive, isTrue);
+    },
+  );
 
   test('shuffle next never flashes a guessed sequential wallpaper', () async {
     final bridge = _DeferredBridge(shuffle: true);
@@ -60,16 +103,19 @@ void main() {
     expect(bridge.configurationCalls, 0);
   });
 
-  test('selection completion after disposal cannot notify a dead notifier', () async {
-    final bridge = _DeferredBridge()..pendingSelection = Completer();
-    final controller = WakeWallController(bridge: bridge);
-    await controller.initialize();
-    final selection = controller.select(1);
-    controller.dispose();
-    bridge.pendingSelection!.complete(2);
-    await selection;
-    expect(controller.lastNativeError, isNull);
-  });
+  test(
+    'selection completion after disposal cannot notify a dead notifier',
+    () async {
+      final bridge = _DeferredBridge()..pendingSelection = Completer();
+      final controller = WakeWallController(bridge: bridge);
+      await controller.initialize();
+      final selection = controller.select(1);
+      controller.dispose();
+      bridge.pendingSelection!.complete(2);
+      await selection;
+      expect(controller.lastNativeError, isNull);
+    },
+  );
 
   test(
     'controller restores and updates the native current wallpaper',
@@ -350,6 +396,11 @@ class _FakeNativeWallpaperBridge extends NativeWallpaperBridge {
   }
 
   int currentIndex;
+  VoidCallback? automaticRotation;
+
+  @override
+  void setAutomaticRotationListener(VoidCallback? listener) =>
+      automaticRotation = listener;
   final int? nextIndex;
   final Uint8List? failedImageBytes;
   final int failedWithoutBytes;

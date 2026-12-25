@@ -43,7 +43,7 @@ WakeWall keeps its core workflow on one screen, then reveals more control only w
       <p>The home screen is deliberately focused: a large, accurate preview of the active wallpaper sits above the collection that will rotate next.</p>
       <ul>
         <li><strong>Albums:</strong> open the top-left panel to create albums and choose which collections are currently visible and rotating.</li>
-        <li><strong>Settings:</strong> use the cog to control rotation order, pausing, themes, scrolling, backups, and wallpaper activation.</li>
+        <li><strong>Settings:</strong> use the cog to control rotation order and timing, pausing, themes, scrolling, backups, and wallpaper activation.</li>
         <li><strong>Organise wallpaper:</strong> use the first preview control to add the current photo to one or more albums.</li>
         <li><strong>Adjust wallpaper:</strong> open the crop editor to reposition, rotate, zoom, or change how the current photo fills the screen.</li>
         <li><strong>Next wallpaper:</strong> advance the active wallpaper manually without waiting for the next screen wake.</li>
@@ -154,6 +154,7 @@ WakeWall keeps its core workflow on one screen, then reveals more control only w
       <p>The full Settings sheet keeps everyday preferences, collection tools, and privacy information together without crowding the main screen.</p>
       <ul>
         <li><strong>Order:</strong> shuffle the collection for a surprise on each wake, or follow the queue from beginning to end.</li>
+        <li><strong>Change Wallpaper:</strong> choose On Wake (the default), Periodic from every 5 seconds to 24 hours, or On Tap with Double Tap or Two-Finger Tap. On Tap adds a Home / Lock / Both selector. All three modes work with Shuffle and In Order. Tap delivery depends on your launcher and lock screen; WakeWall must also be applied to the lock screen for lock taps.</li>
         <li><strong>Pause WakeWall:</strong> keep the current wallpaper in place until automatic rotation is resumed.</li>
         <li><strong>Theme:</strong> follow the phone's system setting or choose the Light, Dark, or deeper Midnight appearance.</li>
         <li><strong>Wallpaper Scrolling:</strong> let the wallpaper move as the user swipes between Home screens on launchers that support it.</li>
@@ -198,6 +199,7 @@ WakeWall currently supports:
 - multi-photo import through Android Photos or Files;
 - a single-screen home layout with a large preview and `Up Next` strip;
 - `Shuffle` and `In Order` rotation modes;
+- screen-wake switching by default, a custom timer from 5 seconds to 24 hours, or On Tap with Home / Lock / Both choices where supported by the launcher and lock screen;
 - pause and manual-next controls;
 - per-image crop, zoom, and drag positioning;
 - Fill, Blur, and Fit display modes;
@@ -218,7 +220,7 @@ WakeWall is implemented as a live wallpaper because that is the most reliable wa
 
 A simpler-looking approach would be to listen for screen on/off broadcasts and set a new static wallpaper each time. On modern Android that is unreliable for a dormant app, and a foreground service would add a persistent notification. WakeWall avoids that trade-off by living inside Android's wallpaper system.
 
-The native engine follows this rough flow:
+In the default screen-wake mode, the native engine follows this rough flow:
 
 ```text
 User selects wallpapers
@@ -232,6 +234,8 @@ User selects wallpapers
 ```
 
 Android may create multiple wallpaper engine instances for home screen, lock screen, preview, or recreation events. WakeWall stores shared state in `WakeWallStore` so those engines do not double-advance, revert a manual selection, or visibly skip through multiple images.
+
+Timed mode uses the same prepared-image pipeline with a shared, saved deadline. It does not wake a sleeping phone: if an interval expires during sleep, WakeWall advances once when it resumes rather than replaying missed changes. Pausing stops automatic changes, and manually selecting a wallpaper starts a fresh interval. Short intervals can use more battery, and Android power restrictions may delay updates.
 
 ## Image Quality And Cropping
 

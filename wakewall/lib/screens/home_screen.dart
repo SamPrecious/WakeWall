@@ -2148,6 +2148,18 @@ class _SettingsSheetState extends State<_SettingsSheet> {
 
   WakeWallController get controller => widget.controller;
 
+  Future<void> _chooseRotationInterval() async {
+    _wakeWallTapHaptic();
+    final seconds = await showDialog<int>(
+      context: context,
+      builder: (_) =>
+          _RotationIntervalDialog(seconds: controller.rotationIntervalSeconds),
+    );
+    if (seconds != null && mounted) {
+      await controller.setRotationInterval(seconds);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -2204,6 +2216,172 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                           ? RotationOrder.shuffle
                           : RotationOrder.sequential,
                     ),
+                  ),
+                  const SizedBox(height: 10),
+                  _SegmentedSetting(
+                    label: 'Change Wallpaper',
+                    icon: Icons.schedule_rounded,
+                    options: const ['On Wake', 'Periodic', 'On Tap'],
+                    selectedIndex: controller.rotationMode.index,
+                    onSelected: (index) =>
+                        controller.setRotationMode(RotationMode.values[index]),
+                    footer: controller.rotationMode == RotationMode.timer
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const SizedBox(height: 8),
+                              Material(
+                                color: colors.raisedSurface,
+                                borderRadius: BorderRadius.circular(10),
+                                child: InkWell(
+                                  key: const ValueKey('rotation-interval'),
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: _chooseRotationInterval,
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      minHeight: 48,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 10,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Text(
+                                            'Every',
+                                            style: TextStyle(
+                                              color: colors.muted,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Text(
+                                              _rotationIntervalLabel(
+                                                controller
+                                                    .rotationIntervalSeconds,
+                                              ),
+                                              textAlign: TextAlign.end,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .labelLarge
+                                                  ?.copyWith(
+                                                    color: colors.tealStrong,
+                                                  ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Icon(
+                                            Icons.chevron_right_rounded,
+                                            color: colors.muted,
+                                            size: 20,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'Catches up after sleep. Short intervals use more battery.',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: colors.muted),
+                              ),
+                            ],
+                          )
+                        : controller.rotationMode == RotationMode.gesture
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const SizedBox(height: 12),
+                              Text(
+                                'Tap Gesture',
+                                style: Theme.of(context).textTheme.labelMedium
+                                    ?.copyWith(color: colors.muted),
+                              ),
+                              const SizedBox(height: 8),
+                              SegmentedButton<WallpaperGesture>(
+                                key: const ValueKey('wallpaper-gesture'),
+                                segments: const [
+                                  ButtonSegment(
+                                    value: WallpaperGesture.doubleTap,
+                                    label: Text('Double Tap'),
+                                  ),
+                                  ButtonSegment(
+                                    value: WallpaperGesture.twoFingerTap,
+                                    label: Text('Two-Finger Tap'),
+                                  ),
+                                ],
+                                selected: {controller.wallpaperGesture},
+                                showSelectedIcon: false,
+                                style: SegmentedButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
+                                  selectedBackgroundColor: colors.teal,
+                                  selectedForegroundColor: colors.ink,
+                                  backgroundColor: colors.raisedSurface,
+                                  foregroundColor: colors.muted,
+                                ),
+                                onSelectionChanged: (selection) {
+                                  _wakeWallTapHaptic();
+                                  controller.setWallpaperGesture(
+                                    selection.first,
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                'Respond On',
+                                style: Theme.of(context).textTheme.labelMedium
+                                    ?.copyWith(color: colors.muted),
+                              ),
+                              const SizedBox(height: 8),
+                              SegmentedButton<WallpaperTapScreen>(
+                                key: const ValueKey('wallpaper-tap-screen'),
+                                segments: const [
+                                  ButtonSegment(
+                                    value: WallpaperTapScreen.home,
+                                    label: Text('Home'),
+                                  ),
+                                  ButtonSegment(
+                                    value: WallpaperTapScreen.lock,
+                                    label: Text('Lock'),
+                                  ),
+                                  ButtonSegment(
+                                    value: WallpaperTapScreen.both,
+                                    label: Text('Both'),
+                                  ),
+                                ],
+                                selected: {controller.wallpaperTapScreen},
+                                showSelectedIcon: false,
+                                style: SegmentedButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
+                                  selectedBackgroundColor: colors.teal,
+                                  selectedForegroundColor: colors.ink,
+                                  backgroundColor: colors.raisedSurface,
+                                  foregroundColor: colors.muted,
+                                ),
+                                onSelectionChanged: (selection) {
+                                  _wakeWallTapHaptic();
+                                  controller.setWallpaperTapScreen(
+                                    selection.first,
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                controller.wallpaperTapScreen ==
+                                        WallpaperTapScreen.home
+                                    ? 'Tap empty space. Your launcher may reserve taps, '
+                                          'such as double-tap to sleep.'
+                                    : 'Use WakeWall on your lock screen too. '
+                                          'Tap empty space; some lock screens block wallpaper taps.',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: colors.muted),
+                              ),
+                            ],
+                          )
+                        : null,
                   ),
                   const SizedBox(height: 10),
                   _SwitchTile(
@@ -2639,6 +2817,7 @@ class _SegmentedSetting extends StatelessWidget {
     required this.options,
     required this.selectedIndex,
     required this.onSelected,
+    this.footer,
   });
 
   final String label;
@@ -2646,6 +2825,7 @@ class _SegmentedSetting extends StatelessWidget {
   final List<String> options;
   final int selectedIndex;
   final ValueChanged<int> onSelected;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -2664,11 +2844,13 @@ class _SegmentedSetting extends StatelessWidget {
             children: [
               Icon(icon, size: 19, color: colors.muted),
               const SizedBox(width: 10),
-              Text(
-                label,
-                style: Theme.of(
-                  context,
-                ).textTheme.labelLarge?.copyWith(color: labelColor),
+              Expanded(
+                child: Text(
+                  label,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelLarge?.copyWith(color: labelColor),
+                ),
               ),
             ],
           ),
@@ -2702,9 +2884,145 @@ class _SegmentedSetting extends StatelessWidget {
               ),
             ),
           ),
+          ?footer,
         ],
       ),
     );
+  }
+}
+
+String _rotationIntervalLabel(int seconds) {
+  final unit = seconds % 3600 == 0 ? 3600 : (seconds % 60 == 0 ? 60 : 1);
+  final value = seconds ~/ unit;
+  final name = unit == 3600 ? 'Hour' : (unit == 60 ? 'Minute' : 'Second');
+  return '$value $name${value == 1 ? '' : 's'}';
+}
+
+// Keeps custom intervals exact without a crowded slider or a long preset menu.
+class _RotationIntervalDialog extends StatefulWidget {
+  const _RotationIntervalDialog({required this.seconds});
+
+  final int seconds;
+
+  @override
+  State<_RotationIntervalDialog> createState() =>
+      _RotationIntervalDialogState();
+}
+
+class _RotationIntervalDialogState extends State<_RotationIntervalDialog> {
+  final formKey = GlobalKey<FormState>();
+  late final TextEditingController amount;
+  late int unit;
+
+  @override
+  void initState() {
+    super.initState();
+    unit = widget.seconds % 3600 == 0
+        ? 3600
+        : (widget.seconds % 60 == 0 ? 60 : 1);
+    amount = TextEditingController(text: '${widget.seconds ~/ unit}');
+  }
+
+  void apply() {
+    if (!formKey.currentState!.validate()) return;
+    _wakeWallTapHaptic();
+    Navigator.pop(context, int.parse(amount.text) * unit);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.wakeWallColors;
+    return AlertDialog(
+      title: const Text('Switch Every'),
+      constraints: const BoxConstraints(maxWidth: 420),
+      content: SingleChildScrollView(
+        child: Form(
+          key: formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Choose an interval from 5 seconds to 24 hours.',
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: colors.muted),
+              ),
+              const SizedBox(height: 20),
+              TextFormField(
+                key: const ValueKey('rotation-amount'),
+                controller: amount,
+                decoration: const InputDecoration(
+                  labelText: 'Duration',
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.done,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(5),
+                ],
+                onFieldSubmitted: (_) => apply(),
+                validator: (value) {
+                  final seconds = (int.tryParse(value ?? '') ?? 0) * unit;
+                  return seconds >= 5 && seconds <= 86400
+                      ? null
+                      : 'Use 5 seconds to 24 hours.';
+                },
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<int>(
+                key: ValueKey('rotation-unit-$unit'),
+                initialValue: unit,
+                decoration: const InputDecoration(
+                  labelText: 'Unit',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 1, child: Text('Seconds')),
+                  DropdownMenuItem(value: 60, child: Text('Minutes')),
+                  DropdownMenuItem(value: 3600, child: Text('Hours')),
+                ],
+                onChanged: (value) => setState(() => unit = value!),
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final seconds in [10, 300, 3600])
+                    ActionChip(
+                      label: Text(_rotationIntervalLabel(seconds)),
+                      onPressed: () {
+                        _wakeWallTapHaptic();
+                        setState(() {
+                          unit = seconds >= 3600
+                              ? 3600
+                              : (seconds >= 60 ? 60 : 1);
+                          amount.text = '${seconds ~/ unit}';
+                        });
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: apply, child: const Text('Apply')),
+      ],
+    );
+  }
+
+  @override
+  void dispose() {
+    amount.dispose();
+    super.dispose();
   }
 }
 

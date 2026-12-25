@@ -8,6 +8,12 @@ enum WallpaperDisplayMode { fill, fit, blur }
 
 enum RotationOrder { sequential, shuffle }
 
+enum RotationMode { screenOff, timer, gesture }
+
+enum WallpaperGesture { doubleTap, twoFingerTap }
+
+enum WallpaperTapScreen { home, lock, both }
+
 enum PhotoSource { askEveryTime, photos, files }
 
 enum WakeWallThemeMode { system, light, dark, midnight }
